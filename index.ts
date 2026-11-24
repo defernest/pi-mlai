@@ -67,13 +67,22 @@ async function startRun(deviceToken: string, signal?: AbortSignal): Promise<{ ru
 		body: JSON.stringify({ action: "start", title: "pi session" }),
 		signal,
 	});
-	const data = (await response.json().catch(() => null)) as
-		| { token?: string; gateway?: string; error?: string }
-		| null;
+	const raw = await response.text().catch(() => "");
+	let data: { token?: string; gateway?: string; error?: string } | null = null;
+	if (raw) {
+		try {
+			data = JSON.parse(raw) as { token?: string; gateway?: string; error?: string };
+		} catch {
+			data = null; // non-JSON body (e.g. platform HTML error page)
+		}
+	}
 	if (!response.ok || !data?.token) {
-		// Surface the server's reason (e.g. "Invalid or revoked API key") without
-		// echoing the Authorization header or any token material.
-		const detail = data && typeof data.error === "string" ? `: ${data.error}` : "";
+		// Surface the server's reason (e.g. "Invalid or revoked API key"); fall
+		// back to statusText for non-JSON bodies. The detail is capped and any
+		// echoed token material is redacted before it reaches the pi UI.
+		const source = data && typeof data.error === "string" ? data.error : response.statusText;
+		const safe = source.split(deviceToken).join("<redacted>").slice(0, 200);
+		const detail = safe ? `: ${safe}` : "";
 		throw new Error(`ML AI run start failed: HTTP ${response.status}${detail}`);
 	}
 	return { runToken: data.token, gateway: data.gateway ?? GATEWAY };
