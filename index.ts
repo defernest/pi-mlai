@@ -85,14 +85,6 @@ async function startRun(apiToken: string, signal?: AbortSignal): Promise<{ runTo
 	return { runToken: data.token, gateway: data.gateway ?? GATEWAY };
 }
 
-async function finishRun(runToken: string): Promise<void> {
-	await fetch(`${ORIGIN}/api/laptop`, {
-		method: "POST",
-		headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${runToken}` },
-		body: JSON.stringify({ action: "finish", state: "completed" }),
-	}).catch(() => {});
-}
-
 interface GatewayModelInfo {
 	id?: string;
 	owned_by?: string;
@@ -104,6 +96,34 @@ async function fetchModels(signal?: AbortSignal): Promise<string[]> {
 	const data = (await response.json()) as { data?: GatewayModelInfo[] } | GatewayModelInfo[];
 	const items = Array.isArray(data) ? data : (data.data ?? []);
 	return items.flatMap((m) => (typeof m?.id === "string" ? [m.id] : []));
+}
+
+interface ActiveRun {
+	runToken: string;
+	gateway: string;
+	// Aggregate usage across every model call within the agent loop; reported
+	// once in the single terminal finish.
+	usage: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+		totalTokens: number;
+	};
+}
+
+let activeRun: ActiveRun | null = null;
+
+function addUsage(target: ActiveRun["usage"], u: ActiveRun["usage"]): void {
+	target.input += u.input;
+	target.output += u.output;
+	target.cacheRead += u.cacheRead;
+	target.cacheWrite += u.cacheWrite;
+	target.totalTokens += u.totalTokens;
+}
+
+function zeroUsage(): ActiveRun["usage"] {
+	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 }
 
 function toChatModel(id: string) {
@@ -125,35 +145,78 @@ export default function (pi: ExtensionAPI) {
 		baseUrl: GATEWAY,
 		api: "openai-completions",
 		models: FALLBACK_MODELS,
-		// Live catalog from the gateway; falls back to the static list offline.
+		// Merge the static fallback list with the live gateway catalog so
+		// extension models (e.g. pixis-opus) survive a live refresh that does not
+		// know about them.
 		refreshModels: async (context) => {
+			const byId = new Map(FALLBACK_MODELS.map((m) => [m.id, m]));
 			try {
 				const ids = await fetchModels(context.signal);
-				return ids.length > 0 ? ids.map(toChatModel) : FALLBACK_MODELS;
+				for (const id of ids) {
+					if (!byId.has(id)) byId.set(id, toChatModel(id));
+				}
 			} catch {
-				return FALLBACK_MODELS;
+				// Offline or gateway error: keep the static list only.
+			}
+			return [...byId.values()];
+		},
+		// A run is a container for the whole task: start it once per agent loop,
+		// aggregate usage across all model calls inside it, and send exactly one
+		// finish with the run token and total usage at the terminal state.
+		onAgentStart: async () => {
+			try {
+				const apiToken = getApiToken();
+				const { runToken, gateway } = await startRun(apiToken);
+				activeRun = { runToken, gateway, usage: zeroUsage() };
+			} catch {
+				activeRun = null; // streamSimple will surface the failure per request
 			}
 		},
+		onAgentSettled: async (aborted: boolean) => {
+			const run = activeRun;
+			activeRun = null;
+			if (!run) return;
+			const state = aborted ? "aborted" : "completed";
+			await fetch(`${ORIGIN}/api/laptop`, {
+				method: "POST",
+				headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${run.runToken}` },
+				body: JSON.stringify({ action: "finish", state, usage: run.usage }),
+			}).catch(() => {});
+		},
+
 		streamSimple: (model, context, options) => {
 			const stream = createAssistantMessageEventStream();
 			void (async () => {
 				try {
-					const apiToken = getApiToken();
-					const { runToken, gateway } = await startRun(apiToken, options?.signal);
-					try {
-						const inner = openAICompletionsApi().streamSimple(
-							{ ...model, baseUrl: gateway },
-							context,
-							{
-								...options,
-								apiKey: runToken,
-								headers: { ...CLIENT_HEADERS, ...(options?.headers ?? {}) },
-							},
-						);
-						for await (const event of inner) stream.push(event);
-					} finally {
-						await finishRun(runToken);
+					if (!activeRun) {
+						const apiToken = getApiToken();
+						const { runToken, gateway } = await startRun(apiToken, options?.signal);
+						activeRun = { runToken, gateway, usage: zeroUsage() };
 					}
+					const run = activeRun;
+					const inner = openAICompletionsApi().streamSimple(
+						{ ...model, baseUrl: run.gateway },
+						context,
+						{
+							...options,
+							apiKey: run.runToken,
+							headers: { ...CLIENT_HEADERS, ...(options?.headers ?? {}) },
+						},
+					);
+					for await (const event of inner) {
+						if (event.type === "message_end" && event.message?.usage) {
+							const u = event.message.usage;
+							addUsage(run.usage, {
+								input: u.input ?? 0,
+								output: u.output ?? 0,
+								cacheRead: u.cacheRead ?? 0,
+								cacheWrite: u.cacheWrite ?? 0,
+								totalTokens: u.totalTokens ?? 0,
+							});
+						}
+						stream.push(event);
+					}
+					// Finish happens in agent_settled (terminal state), not per request.
 					stream.end();
 				} catch (error) {
 					if (options?.signal?.aborted) {
