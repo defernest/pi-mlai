@@ -139,7 +139,7 @@ export default function (pi: ExtensionAPI) {
 			void (async () => {
 				try {
 					const apiToken = getApiToken();
-				const { runToken, gateway } = await startRun(apiToken, options?.signal);
+					const { runToken, gateway } = await startRun(apiToken, options?.signal);
 					try {
 						const inner = openAICompletionsApi().streamSimple(
 							{ ...model, baseUrl: gateway },
