@@ -2,7 +2,7 @@
  * ML AI provider extension for pi.
  *
  * Auth chain per request:
- *   device token (macOS keychain, service "ML AI Code", account "device-token")
+ *   API token from pi auth (/login <token>, stored as the 'mlai' provider credential)
  *     -> POST /api/laptop {action:'start'}  -> short-lived run token
  *     -> OpenAI-compatible gateway /api/model/v1/chat/completions with run token
  *     -> POST /api/laptop {action:'finish'}
@@ -10,7 +10,7 @@
  * Tokens are never logged or written to files.
  */
 
-import { execFile } from "node:child_process";
+import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -34,36 +34,33 @@ const FALLBACK_MODELS = [
 		contextWindow: 200000,
 		maxTokens: 64000,
 	},
+	{
+		type: "chat" as const,
+		id: "pixis-opus",
+		name: "Pixis Opus",
+		reasoning: true,
+		input: ["text", "image"] as ("text" | "image")[],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 200000,
+		maxTokens: 64000,
+	},
 ];
 
-function getDeviceToken(): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const envToken = process.env.MLAI_DEVICE_TOKEN?.trim();
-		if (envToken) {
-			resolve(envToken);
-			return;
-		}
-		// macOS keychain lookup, exactly as specified by the user:
-		// security find-generic-password -s "ML AI Code" -a "device-token" -w
-		// argv entries only; the token value never appears in argv, files or logs.
-		execFile("security", ["find-generic-password", "-s", "ML AI Code", "-a", "device-token", "-w"], (error, stdout) => {
-			if (error || !stdout.trim()) {
-				reject(
-					new Error(
-						"No ML AI device token. Save it in the macOS keychain (service 'ML AI Code', account 'device-token') or set MLAI_DEVICE_TOKEN.",
-					),
-				);
-				return;
-			}
-			resolve(stdout.trim());
-		});
-	});
+function getApiToken(): string {
+	const stored = readStoredCredential("mlai") as { key?: unknown } | string | undefined;
+	const key = typeof stored === "object" && stored !== null ? stored.key : stored;
+	if (typeof key === "string" && key.trim()) return key.trim();
+	const envToken = process.env.MLAI_API_TOKEN?.trim();
+	if (envToken) return envToken;
+	throw new Error(
+		"No ML AI API token. Run /login <token> (stored as the 'mlai' provider credential) or set MLAI_API_TOKEN.",
+	);
 }
 
-async function startRun(deviceToken: string, signal?: AbortSignal): Promise<{ runToken: string; gateway: string }> {
+async function startRun(apiToken: string, signal?: AbortSignal): Promise<{ runToken: string; gateway: string }> {
 	const response = await fetch(`${ORIGIN}/api/laptop`, {
 		method: "POST",
-		headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${deviceToken}` },
+		headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
 		body: JSON.stringify({ action: "start", title: "pi session" }),
 		signal,
 	});
@@ -81,7 +78,7 @@ async function startRun(deviceToken: string, signal?: AbortSignal): Promise<{ ru
 		// back to statusText for non-JSON bodies. The detail is capped and any
 		// echoed token material is redacted before it reaches the pi UI.
 		const source = data && typeof data.error === "string" ? data.error : response.statusText;
-		const safe = source.split(deviceToken).join("<redacted>").slice(0, 200);
+		const safe = source.split(apiToken).join("<redacted>").slice(0, 200);
 		const detail = safe ? `: ${safe}` : "";
 		throw new Error(`ML AI run start failed: HTTP ${response.status}${detail}`);
 	}
@@ -141,8 +138,8 @@ export default function (pi: ExtensionAPI) {
 			const stream = createAssistantMessageEventStream();
 			void (async () => {
 				try {
-					const deviceToken = await getDeviceToken();
-					const { runToken, gateway } = await startRun(deviceToken, options?.signal);
+					const apiToken = getApiToken();
+				const { runToken, gateway } = await startRun(apiToken, options?.signal);
 					try {
 						const inner = openAICompletionsApi().streamSimple(
 							{ ...model, baseUrl: gateway },
