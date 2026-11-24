@@ -10,7 +10,7 @@ Assets: ML AI API token (pi credential store `~/.pi/agent/auth.json`, provider `
 | POST /api/laptop (start/finish) | Token replay, TLS interception | HTTPS only; API token sent as Bearer; run token scoped and short-lived by server design |
 | Gateway /api/model/v1/chat/completions | Prompt/tool-payload tampering | Payload built and sent over HTTPS with run-token Bearer; no local re-signing |
 | Extension loading | Malicious code substitution | Extension runs as trusted local code (pi trust model); sources pinned in local git (commit 86e48ae) |
-| Error paths | Token leakage via error messages | Errors contain HTTP status and fixed strings only; `finally` guarantees finish; abort handled without logging |
+| Error paths | Token leakage via error messages | Errors contain HTTP status and fixed strings only; finish is sent once at the terminal state of the agent loop (onAgentSettled); abort handled without logging |
 
 ## Findings
 

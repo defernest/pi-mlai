@@ -112,7 +112,14 @@ interface ActiveRun {
 	};
 }
 
+interface PendingFinish {
+	runToken: string;
+	state: "aborted" | "completed";
+	usage: ActiveRun["usage"];
+}
+
 let activeRun: ActiveRun | null = null;
+let pendingFinish: Promise<void> | null = null;
 
 function addUsage(target: ActiveRun["usage"], u: ActiveRun["usage"]): void {
 	target.input += u.input;
@@ -176,12 +183,22 @@ export default function (pi: ExtensionAPI) {
 			const run = activeRun;
 			activeRun = null;
 			if (!run) return;
-			const state = aborted ? "aborted" : "completed";
-			await fetch(`${ORIGIN}/api/laptop`, {
-				method: "POST",
-				headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${run.runToken}` },
-				body: JSON.stringify({ action: "finish", state, usage: run.usage }),
-			}).catch(() => {});
+			const state: PendingFinish["state"] = aborted ? "aborted" : "completed";
+			// Snapshot the aggregate usage (run is a local ref) and chain finishes
+			// so runs close in order even under overlapping agent loops.
+			const promise = (pendingFinish ?? Promise.resolve())
+				.catch(() => {})
+				.then(() =>
+					fetch(`${ORIGIN}/api/laptop`, {
+						method: "POST",
+						headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${run.runToken}` },
+						body: JSON.stringify({ action: "finish", state, usage: run.usage }),
+					}).catch(() => {}),
+				)
+				.then(() => {
+					if (pendingFinish === promise) pendingFinish = null;
+				});
+			pendingFinish = promise;
 		},
 
 		streamSimple: (model, context, options) => {
