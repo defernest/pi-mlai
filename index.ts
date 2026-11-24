@@ -38,8 +38,9 @@ const FALLBACK_MODELS = [
 
 function getDeviceToken(): Promise<string> {
 	return new Promise((resolve, reject) => {
-		if (process.env.MLAI_DEVICE_TOKEN) {
-			resolve(process.env.MLAI_DEVICE_TOKEN.trim());
+		const envToken = process.env.MLAI_DEVICE_TOKEN?.trim();
+		if (envToken) {
+			resolve(envToken);
 			return;
 		}
 		// macOS keychain lookup, exactly as specified by the user:
