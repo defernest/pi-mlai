@@ -67,9 +67,14 @@ async function startRun(deviceToken: string, signal?: AbortSignal): Promise<{ ru
 		body: JSON.stringify({ action: "start", title: "pi session" }),
 		signal,
 	});
-	const data = (await response.json().catch(() => null)) as { token?: string; gateway?: string } | null;
+	const data = (await response.json().catch(() => null)) as
+		| { token?: string; gateway?: string; error?: string }
+		| null;
 	if (!response.ok || !data?.token) {
-		throw new Error(`ML AI run start failed: HTTP ${response.status}`);
+		// Surface the server's reason (e.g. "Invalid or revoked API key") without
+		// echoing the Authorization header or any token material.
+		const detail = data && typeof data.error === "string" ? `: ${data.error}` : "";
+		throw new Error(`ML AI run start failed: HTTP ${response.status}${detail}`);
 	}
 	return { runToken: data.token, gateway: data.gateway ?? GATEWAY };
 }
