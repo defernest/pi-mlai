@@ -1,7 +1,13 @@
 {
   "name": "pi-mlai",
-  "private": true,
   "version": "0.1.0",
+  "description": "ML AI provider extension for pi: run-token lifecycle over the ML AI gateway with aggregate usage reporting",
   "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/defernest/pi-mlai.git"
+  },
   "pi": { "extensions": ["./index.ts"] }
 }
