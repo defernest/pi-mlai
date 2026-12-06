@@ -21,7 +21,7 @@ One ML AI run = one agent cycle: from the first `agent_start` after a prompt, th
 
 - High (fixed by design): prototype `check-model-token.mjs` contained a hardcoded token. It was **not** copied into the extension; `grep -rn "mlaid_"` over the committed tree must return nothing.
 - Info: model catalog reports cost 0 — usage accounting comes from the gateway, not a security control.
-- Info: the default project id is hardcoded (not a secret); override with `MLAI_PROJECT_ID`.
+- Info: no project id is hardcoded; set `MLAI_PROJECT_ID` to file runs under a specific project.
 
 ## Secret rotation
 

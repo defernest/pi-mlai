@@ -24,7 +24,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const ORIGIN = "https://mlai-mini-code.vercel.app";
 const GATEWAY = `${ORIGIN}/api/model/v1`;
-const PROJECT_ID = process.env.MLAI_PROJECT_ID?.trim() || "REDACTED";
+const PROJECT_ID = process.env.MLAI_PROJECT_ID?.trim();
 const MODEL_PREFIX = "mlai/";
 const CONTROL_TIMEOUT_MS = 15_000;
 
@@ -112,7 +112,7 @@ async function startRun(apiToken: string, signal?: AbortSignal): Promise<Run> {
 	const response = await fetch(`${ORIGIN}/api/laptop`, {
 		method: "POST",
 		headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
-		body: JSON.stringify({ action: "start", project: PROJECT_ID, title: "pi session" }),
+		body: JSON.stringify(PROJECT_ID ? { action: "start", project: PROJECT_ID, title: "pi session" } : { action: "start", title: "pi session" }),
 		signal: withTimeout(signal),
 	});
 	const raw = await response.text().catch(() => "");
