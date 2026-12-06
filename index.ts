@@ -109,10 +109,11 @@ interface Run {
 }
 
 async function startRun(apiToken: string, signal?: AbortSignal): Promise<Run> {
+	if (!PROJECT_ID) throw new Error("ML AI project id is required: set MLAI_PROJECT_ID.");
 	const response = await fetch(`${ORIGIN}/api/laptop`, {
 		method: "POST",
 		headers: { ...CLIENT_HEADERS, "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
-		body: JSON.stringify(PROJECT_ID ? { action: "start", project: PROJECT_ID, title: "pi session" } : { action: "start", title: "pi session" }),
+		body: JSON.stringify({ action: "start", project: PROJECT_ID, title: "pi session" }),
 		signal: withTimeout(signal),
 	});
 	const raw = await response.text().catch(() => "");

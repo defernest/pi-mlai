@@ -50,7 +50,7 @@ Tokens are never logged or written to files.
 | Variable | Purpose |
 |---|---|
 | `MLAI_API_TOKEN` | Fallback API token when no `/login mlai` credential is stored |
-| `MLAI_PROJECT_ID` | Overrides the ML AI project the runs are filed under |
+| `MLAI_PROJECT_ID` | **Required.** The ML AI project the runs are filed under |
 
 ## Security
 
